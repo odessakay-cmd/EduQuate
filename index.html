@@ -850,12 +850,24 @@
                     .trim());
             }
 
+            function splitComparedTerms(term) {
+                const parts = term.split(/\s+(?:vs\.?|versus)\s+/i);
+                if (parts.length < 2) return [term];
+                const cleanParts = parts.map(part => part
+                    .trim()
+                    .replace(/^[`"'“”‘’]+|[`"'“”‘’]+$/g, "")
+                    .replace(/[.!?]+$/, "")
+                    .trim());
+                return cleanParts.every(Boolean) ? cleanParts : [term];
+            }
+
             function getStandaloneTerms(text) {
                 const terms = getStandaloneListItems(text);
-                if (terms.length < 2) return null;
                 const hasDefinitions = terms.some(term => /\t|::|->|=>|—|–|:\s|\s-\s/.test(term));
-                const looksLikeTerms = terms.every(term => term.length > 0 && term.length <= 180 && !/[.!?]$/.test(term));
-                return !hasDefinitions && looksLikeTerms ? terms : null;
+                const looksLikeTerms = terms.every(term => term.length > 0 && term.length <= 180
+                    && (!/[.!?]$/.test(term) || splitComparedTerms(term).length > 1));
+                const splitTerms = terms.flatMap(splitComparedTerms);
+                return !hasDefinitions && looksLikeTerms && splitTerms.length >= 2 ? splitTerms : null;
             }
 
             function getStandaloneDefinitions(text) {
