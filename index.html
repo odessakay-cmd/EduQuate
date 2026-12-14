@@ -31,7 +31,7 @@
         .sidebar { position: sticky; top: 0; display: flex; flex-direction: column; height: 100vh; padding: 27px 19px 18px; border-right: 1px solid var(--line); background: #fbfaf6; }
         .brand { display: flex; align-items: center; gap: 11px; padding: 0 8px; color: var(--ink); text-decoration: none; }
         .brand-mark { display: grid; width: 38px; height: 38px; flex: 0 0 auto; place-items: center; overflow: hidden; border-radius: 13px; background: transparent; }
-        .brand-mark svg { width: 36px; height: 36px; }
+        .brand-mark img { width: 38px; height: 38px; object-fit: contain; }
         .brand-name { font-size: 17px; font-weight: 750; letter-spacing: -.5px; }
         .brand-name span { color: var(--green); }
         .side-label { margin: 35px 9px 10px; color: #9aa198; font-size: 10px; font-weight: 750; letter-spacing: 1.15px; text-transform: uppercase; }
@@ -72,11 +72,14 @@
         .hero-art { position: relative; z-index: 1; display: grid; min-height: 200px; place-items: center; }
         .quate-wrap { position: relative; display: grid; width: 250px; justify-items: center; }
         .quate-halo { position: absolute; top: 10px; width: 190px; height: 162px; border: 1px solid rgba(47,114,83,.12); border-radius: 50%; background: rgba(255,255,255,.4); }
-        .quate-click { position: relative; z-index: 2; display: grid; width: 200px; height: 170px; place-items: center; padding: 0; border: 0; border-radius: 20px; background: transparent; cursor: pointer; }
+        .quate-click { position: relative; z-index: 2; display: grid; width: 200px; height: 170px; place-items: center; padding: 0; border: 0; border-radius: 20px; background: transparent; cursor: pointer; transition: transform .18s ease; }
+        .quate-click:hover, .quate-click:focus-visible { transform: scale(1.05); }
+        .quate-click:active { transform: scale(.93); transition-duration: .08s; }
         .quate-click:focus-visible { outline-offset: -2px; }
-        .quate-duck { position: relative; width: 200px; height: 170px; animation: quate-bob 3s ease-in-out infinite; }
-        .quate-mouth { opacity: 0; transform-box: fill-box; transform-origin: top center; transform: scaleY(.35); transition: opacity .12s ease, transform .18s ease; }
-        .quate-wrap.quacking .quate-mouth { opacity: 1; transform: scaleY(1); }
+        .quate-duck { position: absolute; width: 200px; height: 170px; object-fit: fill; animation: quate-bob 3s ease-in-out infinite; transition: opacity .12s ease; }
+        .quate-duck-open { opacity: 0; }
+        .quate-wrap.quacking .quate-duck-closed { opacity: 0; }
+        .quate-wrap.quacking .quate-duck-open { opacity: 1; }
         .quack-bubble { position: absolute; z-index: 3; padding: 4px; color: #176c51; font-family: Georgia, "Times New Roman", serif; font-size: 15px; font-style: italic; font-weight: 700; opacity: 0; visibility: hidden; pointer-events: none; transform: scale(.75) translateY(5px) rotate(-8deg); }
         .quate-wrap.quacking .quack-bubble { animation: quack-pop .38s cubic-bezier(.2,.8,.25,1.2) both; visibility: visible; }
         .quate-label { position: relative; margin-top: -6px; padding: 6px 11px; border: 1px solid rgba(47,114,83,.12); border-radius: 20px; color: #607466; background: rgba(255,255,255,.7); font-size: 10px; font-weight: 700; }
@@ -270,7 +273,7 @@
     <div class="app">
         <aside class="sidebar">
             <a class="brand" href="#" aria-label="EduQuate home">
-                <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><path d="M16 57C7 49 5 35 10 23 16 9 29 4 42 7c14 3 23 15 22 29-1 13-9 22-21 25l-2 12H24l2-13q-6 0-10-3Z" fill="#176c51"/><path d="M59 29 79 36 61 43q3-7-2-14Z" fill="#e6ad3f"/><path d="M20 53q17 7 34-1" fill="none" stroke="#fffefa" stroke-linecap="round" stroke-width="4"/><circle cx="50" cy="24" r="4.3" fill="#20342c"/><circle cx="51.3" cy="22.7" r="1.25" fill="#fff"/><circle cx="58" cy="35" r="2" fill="#f3a29b" opacity=".7"/></svg></span>
+                <span class="brand-mark" aria-hidden="true"><img src="duckicon.png" alt=""></span>
                 <span class="brand-name">Edu<span>Quate</span></span>
             </a>
             <div class="side-label">Your space</div>
@@ -319,29 +322,8 @@
                             <span class="quate-spark one" aria-hidden="true">✳</span><span class="quate-spark two" aria-hidden="true">✦</span>
                             <span class="quate-halo" aria-hidden="true"></span>
                             <button class="quate-click" id="quate-click" type="button" aria-label="Quate the duck. Click to make him quack." aria-pressed="false">
-                                <svg class="quate-duck" viewBox="0 0 200 170" role="img" aria-labelledby="quate-svg-title" xmlns="http://www.w3.org/2000/svg">
-                                    <title id="quate-svg-title">Quate the mallard</title>
-                                    <ellipse cx="86" cy="145" rx="54" ry="7" fill="#708b70" opacity=".14"/>
-                                    <ellipse cx="79" cy="111" rx="62" ry="37" fill="#805b42"/>
-                                    <path d="M29 106Q51 82 86 91Q111 97 120 122Q86 145 42 127Z" fill="#a27a58"/>
-                                    <path d="M40 107Q66 97 94 108L85 122Q62 117 44 124Z" fill="#397f82"/>
-                                    <path d="M41 106Q66 97 94 107" fill="none" stroke="#fffefa" stroke-linecap="round" stroke-width="3"/>
-                                    <path d="M99 62Q122 74 152 67L142 105Q130 119 111 112L94 82Z" fill="#176c51"/>
-                                    <circle cx="126" cy="45" r="36" fill="#176c51"/>
-                                    <path d="M104 72Q127 83 152 72L149 81Q126 91 103 81Z" fill="#fffefa"/>
-                                    <path d="M151 38Q171 36 193 43L190 52Q169 56 150 49Z" fill="#e6ad3f"/>
-                                    <path d="M151 46Q168 44 188 47Q170 53 151 49Z" fill="#80522f"/>
-                                    <path d="M151 49Q170 54 188 48L185 53Q167 59 151 52Z" fill="#e6ad3f"/>
-                                    <ellipse cx="174" cy="42" rx="1.5" ry="1" fill="#a57932"/>
-                                    <g class="quate-mouth" aria-hidden="true">
-                                        <path d="M153 43Q169 40 187 46Q169 52 153 48Z" fill="#8a3c30"/>
-                                        <path d="M153 48Q170 53 187 47L184 53Q169 59 153 52Z" fill="#d78a34"/>
-                                    </g>
-                                    <circle cx="137" cy="38" r="5.1" fill="#20342c"/>
-                                    <circle cx="138.7" cy="36.2" r="1.5" fill="#fff"/>
-                                    <circle cx="150" cy="52" r="4" fill="#f3a29b" opacity=".7"/>
-                                    <path d="M61 143q9 7 18 0M94 144q9 7 18 0" fill="none" stroke="#dc7d32" stroke-linecap="round" stroke-width="3"/>
-                                </svg>
+                                <img class="quate-duck quate-duck-closed" src="duckshut.png" alt="">
+                                <img class="quate-duck quate-duck-open" src="duckopen.png" alt="">
                             </button>
                             <span class="quack-bubble" id="quack-bubble" role="status" aria-live="polite" aria-atomic="true"></span>
                             <span class="quate-label">Quate · your study buddy</span>
@@ -356,7 +338,7 @@
 
                 <section id="library-section" aria-labelledby="library-heading">
                     <div class="section-head">
-                        <div><h2 class="section-title" id="library-heading">A good place to start</h2><p class="section-subtitle" id="library-subtitle">Thoughtful sets made for curious minds.</p></div>
+                        <div><h2 class="section-title" id="library-heading">Random sets</h2><p class="section-subtitle" id="library-subtitle">Jus sum bullshit we made for testing.</p></div>
                         <button class="text-btn" type="button" id="clear-filters">Clear filters <span aria-hidden="true">→</span></button>
                     </div>
                     <div class="filters" role="group" aria-label="Filter by topic">
@@ -408,13 +390,13 @@
             </section>
 
             <section class="creation-panel" id="text-panel" role="tabpanel" aria-labelledby="text-tab" data-create-panel="text" hidden>
-                <div class="panel-intro"><strong>Paste, type, or upload your notes.</strong><p>Use a .txt, .md, or .csv file, or paste your notes below. Quate can interpret regular prose as well as term-and-definition lists.</p></div>
+                <div class="panel-intro"><strong>Paste, type, or upload your notes.</strong><p>Use a .txt, .md, or .csv file, or paste your notes below. For ordinary paragraphs, choose Generate with local AI. The formatted-pairs option is for lists such as “Term: definition” or alternating term and definition lines.</p></div>
                 <div class="field"><label for="text-set-name">Set name <span style="font-weight:400;color:#929b93">(optional)</span></label><input id="text-set-name" maxlength="70" placeholder="e.g. Chapter 4 vocabulary"></div>
                 <div class="field"><label for="text-file">Upload a text file <span style="font-weight:400;color:#929b93">(.txt, .md, .csv)</span></label><input id="text-file" type="file" accept=".txt,.md,.csv,text/plain,text/markdown,text/csv"></div>
                 <div class="field"><label for="source-text">Study text</label><textarea class="source-textarea" id="source-text" placeholder="Mitosis: Cell division that creates two identical daughter cells.&#10;Chloroplast — Organelle where photosynthesis takes place.&#10;## Cell wall&#10;A rigid layer that supports and protects the plant cell."></textarea></div>
                 <div class="ai-actions">
                     <button class="primary-btn" id="generate-text-ai" type="button">Generate with local AI&nbsp; →</button>
-                    <button class="secondary-btn" id="scan-text" type="button">Use pattern matching</button>
+                    <button class="secondary-btn" id="scan-text" type="button">Extract formatted pairs</button>
                 </div>
                 <p class="form-note">Requires an HTTPS or localhost page and a WebGPU-compatible browser. The model is downloaded once and cached; your pasted notes stay on this device.</p>
                 <p class="guide-status" id="text-status" role="status" aria-live="polite"></p>
@@ -1092,7 +1074,7 @@
                     const extension = file.name.split(".").pop().toLowerCase();
                     if (!["txt", "md", "csv"].includes(extension)) throw new Error("Choose a .txt, .md, or .csv text file.");
                     if (file.size > 1_000_000) throw new Error("This text file is over 1 MB. Try a smaller file.");
-                    $("#source-text").value = await file.text();
+                    $("#source-text").value = (await file.text()).replace(/^\uFEFF/, "");
                     if (!$("#text-set-name").value.trim()) {
                         $("#text-set-name").value = file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
                     }
@@ -1109,13 +1091,15 @@
                 const text = $("#source-text").value.trim();
                 const status = $("#text-status");
                 status.classList.remove("error");
+                const title = $("#text-set-name").value.trim() || "Text study set";
                 const cards = parseStudyGuide(text);
-                if (cards.length < 2) {
-                    status.textContent = "Quate found fewer than two cards. Add lines like “Term: definition” or headings followed by definitions.";
+                const fallbackCards = cards.length >= 2 ? cards : parseQuizletText(text, title);
+                if (fallbackCards.length < 2) {
+                    status.textContent = "No formatted card pairs found. For ordinary notes, choose Generate with local AI. Or format them as “Term: definition”, Markdown headings with definitions, or alternating term and definition lines.";
                     status.classList.add("error");
                     return;
                 }
-                fillGeneratedCards(cards, $("#text-set-name").value.trim() || "Text study set", "Cards generated from pasted notes.");
+                fillGeneratedCards(fallbackCards, title, "Cards generated from pasted notes.");
             });
             $("#generate-text-ai").addEventListener("click", () => {
                 generateWithLocalAI(
