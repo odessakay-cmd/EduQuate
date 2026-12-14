@@ -864,30 +864,7 @@
                 return localAIEnginePromise;
             }
 
-            function parseLocalAIResponse(content) {
-                const start = content.indexOf("{");
-                const end = content.lastIndexOf("}");
-                const recoverFormattedPairs = () => {
-                    const pairs = parseStudyGuide(content);
-                    return pairs.length >= 2 ? pairs : null;
-                };
-                if (start < 0 || end <= start) {
-                    const recovered = recoverFormattedPairs();
-                    if (recovered) return recovered;
-                    throw new Error("Quate's response wasn't formatted as flashcards. Try again with a shorter passage or use Extract formatted pairs.");
-                }
-
-                let result;
-                try {
-                    result = JSON.parse(content.slice(start, end + 1));
-                } catch {
-                    const recovered = recoverFormattedPairs();
-                    if (recovered) return recovered;
-                    throw new Error("Quate returned incomplete flashcard data. Try again with a shorter passage or use Extract formatted pairs.");
-                }
-
-                const rawCards = Array.isArray(result) ? result : result?.cards;
-                if (!Array.isArray(rawCards)) throw new Error("The local model did not return a card list. Try again or use pattern matching.");
+            function normalizeLocalCards(rawCards) {
                 return rawCards
                     .map(card => {
                         if (Array.isArray(card)) return [card[0], card[1]];
@@ -900,6 +877,66 @@
                     .filter(([term, definition]) => typeof term === "string" && typeof definition === "string")
                     .map(([term, definition]) => [term.trim().slice(0, 180), definition.trim().slice(0, 500)])
                     .filter(([term, definition]) => term && definition);
+            }
+
+            function recoverCompleteLocalCards(content) {
+                const objects = [];
+                const objectStarts = [];
+                let inString = false;
+                let escaped = false;
+                for (let index = 0; index < content.length; index++) {
+                    const character = content[index];
+                    if (inString) {
+                        if (escaped) escaped = false;
+                        else if (character === "\\") escaped = true;
+                        else if (character === "\"") inString = false;
+                        continue;
+                    }
+                    if (character === "\"") inString = true;
+                    else if (character === "{") objectStarts.push(index);
+                    else if (character === "}" && objectStarts.length) {
+                        const start = objectStarts.pop();
+                        try {
+                            const value = JSON.parse(content.slice(start, index + 1));
+                            if (value && typeof value === "object" && !Array.isArray(value)
+                                && ("term" in value || "front" in value || "question" in value)) {
+                                objects.push(value);
+                            }
+                        } catch {
+                            // Ignore incomplete or non-card objects and keep scanning complete card objects.
+                        }
+                    }
+                }
+                return normalizeLocalCards(objects);
+            }
+
+            function parseLocalAIResponse(content) {
+                const recoverCards = () => {
+                    const completeCards = recoverCompleteLocalCards(content);
+                    if (completeCards.length >= 2) return completeCards;
+                    const formattedPairs = parseStudyGuide(content);
+                    return formattedPairs.length >= 2 ? formattedPairs : null;
+                };
+                const start = content.indexOf("{");
+                const end = content.lastIndexOf("}");
+                if (start < 0 || end <= start) {
+                    const recovered = recoverCards();
+                    if (recovered) return recovered;
+                    throw new Error("Quate's response wasn't formatted as flashcards. Try again with a shorter passage or use Extract formatted pairs.");
+                }
+
+                let result;
+                try {
+                    result = JSON.parse(content.slice(start, end + 1));
+                } catch {
+                    const recovered = recoverCards();
+                    if (recovered) return recovered;
+                    throw new Error("Quate returned incomplete flashcard data. Try again with a shorter passage or use Extract formatted pairs.");
+                }
+
+                const rawCards = Array.isArray(result) ? result : result?.cards;
+                if (!Array.isArray(rawCards)) throw new Error("The local model did not return a card list. Try again or use pattern matching.");
+                return normalizeLocalCards(rawCards);
             }
 
             async function generateWithLocalAI(text, status, title, description) {
@@ -925,18 +962,19 @@
                     const engine = await getLocalAIEngine(status);
                     const cards = [];
                     const seen = new Set();
+                    let responseLimitReached = false;
                     for (let index = 0; index < chunks.length && cards.length < 100; index++) {
                         status.textContent = `Quate is preparing section ${index + 1} of ${chunks.length} on this device…`;
                         const stream = await engine.chat.completions.create({
                             messages: [
                                 {
                                     role: "system",
-                                    content: "Create accurate study flashcards from the provided study material only. Ignore website navigation, repeated interface text, and unrelated page content. Return only a JSON object in this exact shape: {\"cards\":[{\"term\":\"...\",\"definition\":\"...\"}]}. Do not include markdown, commentary, or extra keys. Make up to 8 useful, non-duplicate cards for this section. Keep terms concise and definitions clear. Do not add facts that are not supported by the source. If no useful cards can be made, return {\"cards\":[]}."
+                                    content: "Create concise study flashcards from the source. If it is a list of standalone terms with no definitions, treat each listed term as a card and provide a standard, accurate definition from your knowledge. If definitions are already provided, use only those facts. Ignore website navigation and unrelated text. Return only JSON in this shape: {\"cards\":[{\"term\":\"...\",\"definition\":\"...\"}]}. Make one card for each explicit term, up to 20; for general prose, make up to 8 cards. Each definition must be one sentence of at most 18 words. Do not add examples, introductions, conclusions, or extra explanation. If no useful cards can be made, return {\"cards\":[]}."
                                 },
                                 { role: "user", content: chunks[index] }
                             ],
                             temperature: 0.2,
-                            max_tokens: 700,
+                            max_tokens: 600,
                             stream: true
                         });
                         let content = "";
@@ -951,10 +989,19 @@
                             if (choice?.finish_reason) finishReason = choice.finish_reason;
                         }
                         if (finishReason === "length") {
-                            throw new Error("Quate reached its response limit. Try a shorter passage or select fewer notes.");
+                            responseLimitReached = true;
                         }
                         if (!content.trim()) throw new Error("The local model returned no text. Try again or use pattern matching.");
-                        for (const pair of parseLocalAIResponse(content)) {
+                        let sectionCards;
+                        try {
+                            sectionCards = parseLocalAIResponse(content);
+                        } catch (error) {
+                            if (finishReason === "length") {
+                                throw new Error("Quate reached its response limit before finishing two cards. Split the terms into smaller batches and try again.");
+                            }
+                            throw error;
+                        }
+                        for (const pair of sectionCards) {
                             const key = pair.map(value => value.toLowerCase()).join("|");
                             if (!seen.has(key)) {
                                 seen.add(key);
@@ -963,9 +1010,19 @@
                             if (cards.length >= 100) break;
                         }
                     }
-                    if (cards.length < 2) throw new Error("Quate couldn't find two useful cards in this material. Try a longer or clearer section, or use pattern matching.");
+                    if (cards.length < 2) {
+                        if (responseLimitReached) {
+                            throw new Error("Quate reached its response limit before finishing two cards. Split the terms into smaller batches and try again.");
+                        }
+                        throw new Error("Quate couldn't find two useful cards in this material. Try a longer or clearer section, or use pattern matching.");
+                    }
                     fillGeneratedCards(cards, title, description);
-                    status.textContent = `Generated ${cards.length} cards on this device. Review them in the manual editor before saving.`;
+                    if (responseLimitReached) {
+                        $("#generated-status").textContent = `Quate generated ${cards.length} complete cards before reaching its response limit. Review these; split any remaining terms into another batch.`;
+                    }
+                    status.textContent = responseLimitReached
+                        ? `Generated ${cards.length} complete cards. Quate hit its response limit; split the remaining terms into another batch. Review the cards before saving.`
+                        : `Generated ${cards.length} cards on this device. Review them in the manual editor before saving.`;
                 } catch (error) {
                     console.error("Local AI generation failed.", error);
                     status.textContent = error instanceof Error ? error.message : "Local AI generation failed. Try again or use pattern matching.";
