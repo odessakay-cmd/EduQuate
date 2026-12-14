@@ -842,6 +842,26 @@
                 return chunks;
             }
 
+            function getStandaloneTerms(text) {
+                const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+                if (lines.length < 2) return null;
+                const terms = lines.map(line => line
+                    .replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, "")
+                    .replace(/^#{1,6}\s+/, "")
+                    .trim());
+                const hasDefinitions = terms.some(term => /\t|::|->|=>|—|–|:\s|\s-\s/.test(term));
+                const looksLikeTerms = terms.every(term => term.length > 0 && term.length <= 180 && !/[.!?]$/.test(term));
+                return !hasDefinitions && looksLikeTerms ? terms : null;
+            }
+
+            function splitTermsIntoBatches(terms, batchSize = 8) {
+                const batches = [];
+                for (let index = 0; index < terms.length; index += batchSize) {
+                    batches.push(terms.slice(index, index + batchSize).join("\n"));
+                }
+                return batches;
+            }
+
             async function getLocalAIEngine(status) {
                 if (!window.isSecureContext || location.protocol === "file:") {
                     throw new Error("Open EduQuate from HTTPS or localhost instead of double-clicking the HTML file.");
@@ -952,19 +972,28 @@
                     status.classList.add("error");
                     return;
                 }
+                const standaloneTerms = getStandaloneTerms(source);
+                if (standaloneTerms?.length > 100) {
+                    status.textContent = "Quate can make up to 100 cards in one run. Split this term list into smaller batches and try again.";
+                    status.classList.add("error");
+                    return;
+                }
                 if (localAIIsBusy) return;
 
                 localAIIsBusy = true;
                 const actionButtons = ["#generate-text-ai", "#scan-text", "#generate-quizlet-ai", "#import-quizlet"];
                 actionButtons.forEach(selector => { $(selector).disabled = true; });
                 try {
-                    const chunks = splitIntoChunks(source);
+                    const chunks = standaloneTerms
+                        ? splitTermsIntoBatches(standaloneTerms)
+                        : splitIntoChunks(source);
                     const engine = await getLocalAIEngine(status);
                     const cards = [];
                     const seen = new Set();
                     let responseLimitReached = false;
                     for (let index = 0; index < chunks.length && cards.length < 100; index++) {
-                        status.textContent = `Quate is preparing section ${index + 1} of ${chunks.length} on this device…`;
+                        const unit = standaloneTerms ? "term batch" : "section";
+                        status.textContent = `Quate is preparing ${unit} ${index + 1} of ${chunks.length} on this device…`;
                         const stream = await engine.chat.completions.create({
                             messages: [
                                 {
@@ -984,7 +1013,7 @@
                             const delta = choice?.delta?.content;
                             if (typeof delta === "string" && delta) {
                                 content += delta;
-                                status.textContent = `Quate is drafting cards for section ${index + 1} of ${chunks.length}… (${content.length} characters generated)`;
+                                status.textContent = `Quate is drafting cards for ${unit} ${index + 1} of ${chunks.length}… (${content.length} characters generated)`;
                             }
                             if (choice?.finish_reason) finishReason = choice.finish_reason;
                         }
@@ -1018,10 +1047,10 @@
                     }
                     fillGeneratedCards(cards, title, description);
                     if (responseLimitReached) {
-                        $("#generated-status").textContent = `Quate generated ${cards.length} complete cards before reaching its response limit. Review these; split any remaining terms into another batch.`;
+                        $("#generated-status").textContent = `Quate generated ${cards.length} complete cards before reaching its response limit. Review these and retry any missing terms separately.`;
                     }
                     status.textContent = responseLimitReached
-                        ? `Generated ${cards.length} complete cards. Quate hit its response limit; split the remaining terms into another batch. Review the cards before saving.`
+                        ? `Generated ${cards.length} complete cards. Quate hit its response limit; review for missing terms before saving.`
                         : `Generated ${cards.length} cards on this device. Review them in the manual editor before saving.`;
                 } catch (error) {
                     console.error("Local AI generation failed.", error);
