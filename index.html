@@ -518,10 +518,10 @@
             </section>
 
             <section class="creation-panel" id="text-panel" role="tabpanel" aria-labelledby="text-tab" data-create-panel="text" hidden>
-                <div class="panel-intro"><strong>Paste, type, or upload your notes.</strong><p>Use a .txt, .md, or .csv file, or paste your notes below. For ordinary paragraphs, choose Generate with local AI. The formatted-pairs option is for lists such as “Term: definition” or alternating term and definition lines.</p></div>
+                <div class="panel-intro"><strong>Paste, type, or upload your notes.</strong><p>Use a .txt, .md, or .csv file, or paste your notes below. Generate with local AI to create definitions from a term list, infer terms from a definition list (one definition per line), or make cards from ordinary notes. The formatted-pairs option is for lists such as “Term: definition” or alternating term and definition lines.</p></div>
                 <div class="field"><label for="text-set-name">Set name <span style="font-weight:400;color:#929b93">(optional)</span></label><input id="text-set-name" maxlength="70" placeholder="e.g. Chapter 4 vocabulary"></div>
                 <div class="field"><label for="text-file">Upload a text file <span style="font-weight:400;color:#929b93">(.txt, .md, .csv)</span></label><input id="text-file" type="file" accept=".txt,.md,.csv,text/plain,text/markdown,text/csv"></div>
-                <div class="field"><label for="source-text">Study text</label><textarea class="source-textarea" id="source-text" placeholder="Mitosis: Cell division that creates two identical daughter cells.&#10;Chloroplast — Organelle where photosynthesis takes place.&#10;## Cell wall&#10;A rigid layer that supports and protects the plant cell."></textarea></div>
+                <div class="field"><label for="source-text">Study text</label><textarea class="source-textarea" id="source-text" placeholder="Type here to generate. To extract formatted pairs use one of these formats: &#10; Mitosis: Cell division that creates two identical daughter cells.&#10;Chloroplast — Organelle where photosynthesis takes place.&#10;## Cell wall&#10;A rigid layer that supports and protects the plant cell."></textarea></div>
                 <div class="ai-actions">
                     <button class="primary-btn" id="generate-text-ai" type="button">Generate with local AI&nbsp; →</button>
                     <button class="secondary-btn" id="scan-text" type="button">Extract formatted pairs</button>
@@ -842,22 +842,38 @@
                 return chunks;
             }
 
-            function getStandaloneTerms(text) {
+            function getStandaloneListItems(text) {
                 const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-                if (lines.length < 2) return null;
-                const terms = lines.map(line => line
+                return lines.map(line => line
                     .replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, "")
                     .replace(/^#{1,6}\s+/, "")
                     .trim());
+            }
+
+            function getStandaloneTerms(text) {
+                const terms = getStandaloneListItems(text);
+                if (terms.length < 2) return null;
                 const hasDefinitions = terms.some(term => /\t|::|->|=>|—|–|:\s|\s-\s/.test(term));
                 const looksLikeTerms = terms.every(term => term.length > 0 && term.length <= 180 && !/[.!?]$/.test(term));
                 return !hasDefinitions && looksLikeTerms ? terms : null;
             }
 
-            function splitTermsIntoBatches(terms, batchSize = 8) {
+            function getStandaloneDefinitions(text) {
+                const definitions = getStandaloneListItems(text);
+                if (definitions.length < 2) return null;
+                const hasPairDelimiters = definitions.some(definition => /\t|::|->|=>|—|–|:\s|\s-\s/.test(definition));
+                const looksLikeDefinitions = definitions.every(definition => {
+                    const wordCount = definition.split(/\s+/).filter(Boolean).length;
+                    return definition.length >= 12 && definition.length <= 500
+                        && (/[.!?]["')\]]?$/.test(definition) || wordCount >= 7);
+                });
+                return !hasPairDelimiters && looksLikeDefinitions ? definitions : null;
+            }
+
+            function splitListIntoBatches(items, batchSize) {
                 const batches = [];
-                for (let index = 0; index < terms.length; index += batchSize) {
-                    batches.push(terms.slice(index, index + batchSize).join("\n"));
+                for (let index = 0; index < items.length; index += batchSize) {
+                    batches.push(items.slice(index, index + batchSize).join("\n"));
                 }
                 return batches;
             }
@@ -899,6 +915,28 @@
                     .filter(([term, definition]) => term && definition);
             }
 
+            function normalizeListValue(value) {
+                return value
+                    .normalize("NFKC")
+                    .replace(/^[\s"'`*_#]+|[\s"'`*_#]+$/g, "")
+                    .replace(/\s+/g, " ")
+                    .trim()
+                    .toLocaleLowerCase();
+            }
+
+            function alignGeneratedCardsToList(cards, items, mode) {
+                const unmatchedItems = [...items];
+                const alignedCards = [];
+                for (const [term, definition] of cards) {
+                    const generatedValue = mode === "terms" ? term : definition;
+                    const itemIndex = unmatchedItems.findIndex(item => normalizeListValue(item) === normalizeListValue(generatedValue));
+                    if (itemIndex < 0) continue;
+                    const [sourceItem] = unmatchedItems.splice(itemIndex, 1);
+                    alignedCards.push(mode === "terms" ? [sourceItem, definition] : [term, sourceItem]);
+                }
+                return { cards: alignedCards, missing: unmatchedItems.length };
+            }
+
             function recoverCompleteLocalCards(content) {
                 const objects = [];
                 const objectStarts = [];
@@ -930,12 +968,12 @@
                 return normalizeLocalCards(objects);
             }
 
-            function parseLocalAIResponse(content) {
+            function parseLocalAIResponse(content, minimumCards = 2) {
                 const recoverCards = () => {
                     const completeCards = recoverCompleteLocalCards(content);
-                    if (completeCards.length >= 2) return completeCards;
+                    if (completeCards.length >= minimumCards) return completeCards;
                     const formattedPairs = parseStudyGuide(content);
-                    return formattedPairs.length >= 2 ? formattedPairs : null;
+                    return formattedPairs.length >= minimumCards ? formattedPairs : null;
                 };
                 const start = content.indexOf("{");
                 const end = content.lastIndexOf("}");
@@ -973,8 +1011,10 @@
                     return;
                 }
                 const standaloneTerms = getStandaloneTerms(source);
-                if (standaloneTerms?.length > 100) {
-                    status.textContent = "Quate can make up to 100 cards in one run. Split this term list into smaller batches and try again.";
+                const standaloneDefinitions = standaloneTerms ? null : getStandaloneDefinitions(source);
+                const standaloneItems = standaloneTerms || standaloneDefinitions;
+                if (standaloneItems?.length > 100) {
+                    status.textContent = "Quate can make up to 100 cards in one run. Split this list into smaller batches and try again.";
                     status.classList.add("error");
                     return;
                 }
@@ -984,26 +1024,36 @@
                 const actionButtons = ["#generate-text-ai", "#scan-text", "#generate-quizlet-ai", "#import-quizlet"];
                 actionButtons.forEach(selector => { $(selector).disabled = true; });
                 try {
-                    const chunks = standaloneTerms
-                        ? splitTermsIntoBatches(standaloneTerms)
+                    const listBatchSize = standaloneDefinitions ? 2 : 4;
+                    const chunks = standaloneItems
+                        ? splitListIntoBatches(standaloneItems, listBatchSize)
                         : splitIntoChunks(source);
                     const engine = await getLocalAIEngine(status);
                     const cards = [];
                     const seen = new Set();
                     let responseLimitReached = false;
+                    let missingListItems = 0;
                     for (let index = 0; index < chunks.length && cards.length < 100; index++) {
-                        const unit = standaloneTerms ? "term batch" : "section";
+                        const unit = standaloneTerms ? "term batch" : standaloneDefinitions ? "definition batch" : "section";
+                        const batchItems = standaloneItems
+                            ? standaloneItems.slice(index * listBatchSize, (index + 1) * listBatchSize)
+                            : null;
                         status.textContent = `Quate is preparing ${unit} ${index + 1} of ${chunks.length} on this device…`;
                         const stream = await engine.chat.completions.create({
                             messages: [
                                 {
                                     role: "system",
-                                    content: "Create concise study flashcards from the source. If it is a list of standalone terms with no definitions, treat each listed term as a card and provide a standard, accurate definition from your knowledge. If definitions are already provided, use only those facts. Ignore website navigation and unrelated text. Return only JSON in this shape: {\"cards\":[{\"term\":\"...\",\"definition\":\"...\"}]}. Make one card for each explicit term, up to 20; for general prose, make up to 8 cards. Each definition must be one sentence of at most 18 words. Do not add examples, introductions, conclusions, or extra explanation. If no useful cards can be made, return {\"cards\":[]}."
+                                    content: (standaloneTerms
+                                        ? "The input is a list of standalone terms. Make one card for every listed term and write its standard, accurate definition from your knowledge. Keep each definition to one sentence of at most 18 words."
+                                        : standaloneDefinitions
+                                            ? "The input is a list of standalone definitions. Make one card for each definition, infer a concise and accurate term or concept name, and preserve the definition text exactly as provided."
+                                            : "Create concise study flashcards from the source. Keep any explicitly provided term-definition pairs grounded in their supplied facts. For general prose, make up to 8 useful cards with one-sentence definitions of at most 18 words."
+                                    ) + " Ignore website navigation and unrelated text. Return only JSON in this shape: {\"cards\":[{\"term\":\"...\",\"definition\":\"...\"}]}. Make one card per list item, up to 20, when the source is a list. Do not add examples, introductions, conclusions, or extra explanation. If no useful cards can be made, return {\"cards\":[]}."
                                 },
                                 { role: "user", content: chunks[index] }
                             ],
                             temperature: 0.2,
-                            max_tokens: 600,
+                            max_tokens: standaloneTerms ? 400 : 600,
                             stream: true
                         });
                         let content = "";
@@ -1023,14 +1073,22 @@
                         if (!content.trim()) throw new Error("The local model returned no text. Try again or use pattern matching.");
                         let sectionCards;
                         try {
-                            sectionCards = parseLocalAIResponse(content);
+                            sectionCards = parseLocalAIResponse(content, batchItems ? 1 : 2);
                         } catch (error) {
+                            if (batchItems) {
+                                missingListItems += batchItems.length;
+                                continue;
+                            }
                             if (finishReason === "length") {
-                                throw new Error("Quate reached its response limit before finishing two cards. Split the terms into smaller batches and try again.");
+                                throw new Error("Quate reached its response limit before finishing two cards. Try a shorter passage or use formatted pairs.");
                             }
                             throw error;
                         }
-                        for (const pair of sectionCards) {
+                        const aligned = batchItems
+                            ? alignGeneratedCardsToList(sectionCards, batchItems, standaloneTerms ? "terms" : "definitions")
+                            : { cards: sectionCards, missing: 0 };
+                        missingListItems += aligned.missing;
+                        for (const pair of aligned.cards) {
                             const key = pair.map(value => value.toLowerCase()).join("|");
                             if (!seen.has(key)) {
                                 seen.add(key);
@@ -1040,18 +1098,26 @@
                         }
                     }
                     if (cards.length < 2) {
+                        if (standaloneItems) {
+                            throw new Error("Quate couldn't create enough valid cards from this list. Try again or use formatted term-and-definition pairs.");
+                        }
                         if (responseLimitReached) {
-                            throw new Error("Quate reached its response limit before finishing two cards. Split the terms into smaller batches and try again.");
+                            throw new Error("Quate reached its response limit before finishing two cards. Try a shorter passage or use formatted pairs.");
                         }
                         throw new Error("Quate couldn't find two useful cards in this material. Try a longer or clearer section, or use pattern matching.");
                     }
                     fillGeneratedCards(cards, title, description);
-                    if (responseLimitReached) {
+                    const incompleteListMessage = missingListItems
+                        ? `Quate generated ${cards.length} of ${standaloneItems.length} requested cards. ${missingListItems} item${missingListItems === 1 ? " was" : "s were"} missing or had an incomplete response; review and add them before saving.`
+                        : "";
+                    if (incompleteListMessage) {
+                        $("#generated-status").textContent = incompleteListMessage;
+                    } else if (responseLimitReached && !standaloneItems) {
                         $("#generated-status").textContent = `Quate generated ${cards.length} complete cards before reaching its response limit. Review these and retry any missing terms separately.`;
                     }
-                    status.textContent = responseLimitReached
+                    status.textContent = incompleteListMessage || (responseLimitReached && !standaloneItems
                         ? `Generated ${cards.length} complete cards. Quate hit its response limit; review for missing terms before saving.`
-                        : `Generated ${cards.length} cards on this device. Review them in the manual editor before saving.`;
+                        : `Generated ${cards.length} cards on this device. Review them in the manual editor before saving.`);
                 } catch (error) {
                     console.error("Local AI generation failed.", error);
                     status.textContent = error instanceof Error ? error.message : "Local AI generation failed. Try again or use pattern matching.";
