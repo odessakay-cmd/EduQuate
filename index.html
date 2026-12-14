@@ -526,7 +526,7 @@
                     <button class="primary-btn" id="generate-text-ai" type="button">Generate with local AI&nbsp; →</button>
                     <button class="secondary-btn" id="scan-text" type="button">Extract formatted pairs</button>
                 </div>
-                <p class="form-note">Requires an HTTPS or localhost page and a WebGPU-compatible browser. The model is downloaded once and cached; your pasted notes stay on this device.</p>
+                <p class="form-note">Requires HTTPS or localhost and a WebGPU-compatible browser. The model is downloaded once; local generation can take a minute, with progress shown as Quate works. Your notes stay on this device.</p>
                 <p class="guide-status" id="text-status" role="status" aria-live="polite"></p>
             </section>
 
@@ -538,7 +538,7 @@
                     <button class="primary-btn" id="generate-quizlet-ai" type="button">Generate with local AI&nbsp; →</button>
                     <button class="secondary-btn" id="import-quizlet" type="button">Use pattern matching</button>
                 </div>
-                <p class="form-note">Requires an HTTPS or localhost page and a WebGPU-compatible browser. The model is downloaded once and cached; pasted Quizlet text stays on this device.</p>
+                <p class="form-note">Requires HTTPS or localhost and a WebGPU-compatible browser. The model is downloaded once; local generation can take a minute, with progress shown as Quate works. Pasted Quizlet text stays on this device.</p>
                 <p class="guide-status" id="quizlet-status" role="status" aria-live="polite"></p>
             </section>
 
@@ -867,12 +867,38 @@
             function parseLocalAIResponse(content) {
                 const start = content.indexOf("{");
                 const end = content.lastIndexOf("}");
-                if (start < 0 || end <= start) throw new Error("The local model returned an unreadable response. Try again or use pattern matching.");
-                const result = JSON.parse(content.slice(start, end + 1));
-                if (!result || !Array.isArray(result.cards)) throw new Error("The local model did not return a card list. Try again or use pattern matching.");
-                return result.cards
-                    .filter(card => card && typeof card.term === "string" && typeof card.definition === "string")
-                    .map(card => [card.term.trim().slice(0, 180), card.definition.trim().slice(0, 500)])
+                const recoverFormattedPairs = () => {
+                    const pairs = parseStudyGuide(content);
+                    return pairs.length >= 2 ? pairs : null;
+                };
+                if (start < 0 || end <= start) {
+                    const recovered = recoverFormattedPairs();
+                    if (recovered) return recovered;
+                    throw new Error("Quate's response wasn't formatted as flashcards. Try again with a shorter passage or use Extract formatted pairs.");
+                }
+
+                let result;
+                try {
+                    result = JSON.parse(content.slice(start, end + 1));
+                } catch {
+                    const recovered = recoverFormattedPairs();
+                    if (recovered) return recovered;
+                    throw new Error("Quate returned incomplete flashcard data. Try again with a shorter passage or use Extract formatted pairs.");
+                }
+
+                const rawCards = Array.isArray(result) ? result : result?.cards;
+                if (!Array.isArray(rawCards)) throw new Error("The local model did not return a card list. Try again or use pattern matching.");
+                return rawCards
+                    .map(card => {
+                        if (Array.isArray(card)) return [card[0], card[1]];
+                        if (!card || typeof card !== "object") return ["", ""];
+                        return [
+                            card.term ?? card.front ?? card.question ?? "",
+                            card.definition ?? card.back ?? card.answer ?? ""
+                        ];
+                    })
+                    .filter(([term, definition]) => typeof term === "string" && typeof definition === "string")
+                    .map(([term, definition]) => [term.trim().slice(0, 180), definition.trim().slice(0, 500)])
                     .filter(([term, definition]) => term && definition);
             }
 
@@ -900,20 +926,35 @@
                     const cards = [];
                     const seen = new Set();
                     for (let index = 0; index < chunks.length && cards.length < 100; index++) {
-                        status.textContent = `Quate is interpreting section ${index + 1} of ${chunks.length} on this device…`;
-                        const response = await engine.chat.completions.create({
+                        status.textContent = `Quate is preparing section ${index + 1} of ${chunks.length} on this device…`;
+                        const stream = await engine.chat.completions.create({
                             messages: [
                                 {
                                     role: "system",
-                                    content: "Create accurate study flashcards from the provided study material only. Ignore website navigation, repeated interface text, and unrelated page content. Return only a JSON object in this exact shape: {\"cards\":[{\"term\":\"...\",\"definition\":\"...\"}]}. Make up to 8 useful, non-duplicate cards for this section. Keep terms concise and definitions clear. Do not add facts that are not supported by the source. If no useful cards can be made, return {\"cards\":[]}."
+                                    content: "Create accurate study flashcards from the provided study material only. Ignore website navigation, repeated interface text, and unrelated page content. Return only a JSON object in this exact shape: {\"cards\":[{\"term\":\"...\",\"definition\":\"...\"}]}. Do not include markdown, commentary, or extra keys. Make up to 8 useful, non-duplicate cards for this section. Keep terms concise and definitions clear. Do not add facts that are not supported by the source. If no useful cards can be made, return {\"cards\":[]}."
                                 },
                                 { role: "user", content: chunks[index] }
                             ],
                             temperature: 0.2,
-                            max_tokens: 700
+                            max_tokens: 700,
+                            response_format: { type: "json_object" },
+                            stream: true
                         });
-                        const content = response.choices[0]?.message?.content;
-                        if (typeof content !== "string") throw new Error("The local model returned no text. Try again or use pattern matching.");
+                        let content = "";
+                        let finishReason = "";
+                        for await (const part of stream) {
+                            const choice = part.choices[0];
+                            const delta = choice?.delta?.content;
+                            if (typeof delta === "string" && delta) {
+                                content += delta;
+                                status.textContent = `Quate is drafting cards for section ${index + 1} of ${chunks.length}… (${content.length} characters generated)`;
+                            }
+                            if (choice?.finish_reason) finishReason = choice.finish_reason;
+                        }
+                        if (finishReason === "length") {
+                            throw new Error("Quate reached its response limit. Try a shorter passage or select fewer notes.");
+                        }
+                        if (!content.trim()) throw new Error("The local model returned no text. Try again or use pattern matching.");
                         for (const pair of parseLocalAIResponse(content)) {
                             const key = pair.map(value => value.toLowerCase()).join("|");
                             if (!seen.has(key)) {
